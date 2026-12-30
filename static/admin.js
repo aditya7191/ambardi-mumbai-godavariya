@@ -174,6 +174,7 @@ window.Admin = (function () {
         return '<div class="item-card"><div class="item-card-top"><div>' +
           '<div class="item-card-title">' + App.esc(c.memberName) + ' <span class="badge badge-' + String(c.status).toLowerCase() + '">' + App.esc(c.status) + '</span></div>' +
           '<div class="item-card-meta">' + App.esc(c.area) + ' • 📱 ' + App.esc(c.mobile) + ' • ' + App.esc(c.paymentMode) + (c.transactionId ? ' • Ref: ' + App.esc(c.transactionId) : '') + '</div>' +
+          (c.collectionMonth ? '<div class="item-card-meta">' + App.esc(ml('Month: ', 'મહિનો: ')) + App.esc(monthGridLabel(c.collectionMonth)) + '</div>' : '') +
           (c.receiptNo ? '<div class="item-card-meta" style="color:var(--green-800);font-weight:600;">Receipt: ' + App.esc(c.receiptNo) + '</div>' : '') +
           '</div><div class="text-right"><strong class="money" style="font-size:16px;color:var(--green-900);">' + App.esc(App.fmtInr(c.amount)) + '</strong><div class="text-muted" style="font-size:11px;">' + App.esc(String(c.createdAt).slice(0, 10)) + '</div></div></div>' +
           '<div class="item-card-actions">' +
@@ -188,7 +189,11 @@ window.Admin = (function () {
 
   function setContribFilter(key, val) { cache.contribFilters[key] = val; render(); }
 
-  function openContributionModal(id) {
+  async function openContributionModal(id) {
+    let options = [];
+    try { options = (await App.api('/api/admin/members/filter-options')).members; }
+    catch (err) { App.toast(err.message, true); return; }
+    cache.contributionMembers = options;
     cache.tempFile = null;
     const c = id ? cache.contributions.find(function (x) { return x.id === id; }) : null;
     const html =
@@ -196,7 +201,7 @@ window.Admin = (function () {
         '<div class="form-grid cols-2">' +
           '<div class="form-group"><label>' + App.esc(t('memberName')) + ' *</label><input class="form-control" name="memberName" required value="' + App.esc(c ? c.memberName : '') + '"></div>' +
           '<div class="form-group"><label>' + App.esc(t('villageArea')) + ' *</label><input class="form-control" name="area" required value="' + App.esc(c ? c.area : '') + '"></div>' +
-          '<div class="form-group"><label>' + App.esc(t('mobileNumber')) + ' *</label><input class="form-control" name="mobile" required pattern="[6-9][0-9]{9}" maxlength="10" value="' + App.esc(c ? c.mobile : '') + '"></div>' +
+          '<div class="form-group"><label>' + App.esc(t('mobileNumber')) + ' *</label><input class="form-control" name="mobile" ' + (c && !c.mobile ? '' : 'required') + ' pattern="[6-9][0-9]{9}" maxlength="10" value="' + App.esc(c ? c.mobile : '') + '"></div>' +
           '<div class="form-group"><label>' + App.esc(t('amountInr')) + ' *</label><input class="form-control" name="amount" type="number" min="1" required value="' + App.esc(c ? c.amount : '') + '"></div>' +
           '<div class="form-group"><label>' + App.esc(t('paymentMode')) + '</label><select class="form-control" name="paymentMode">' +
             ['UPI', 'Bank Transfer', 'Cash', 'Cheque'].map(function (m) { return '<option value="' + m + '"' + (c && c.paymentMode === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') +
@@ -205,12 +210,31 @@ window.Admin = (function () {
             ['Verified', 'Pending', 'Rejected'].map(function (s) { return '<option value="' + s + '"' + ((c ? c.status : 'Verified') === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') +
           '</select></div>' +
         '</div>' +
+        '<div class="form-grid cols-2 mt-3">' +
+        '<div class="form-group"><label>' + App.esc(ml('Link to member', 'સભ્ય સાથે જોડો')) + '</label><select class="form-control" name="memberId" onchange="Admin.selectContributionMember(this)"><option value="">' + App.esc(ml('Match automatically', 'આપમેળે શોધો')) + '</option>' +
+        options.map(function(m){ return '<option value="' + App.esc(m.id) + '"' + (c && c.memberId === m.id ? ' selected' : '') + '>' + App.esc(m.name + ' — ' + m.area) + '</option>'; }).join('') +
+        '</select></div>' +
+        '<div class="form-group"><label>' + App.esc(ml('Collection month (optional)', 'ફાળાનો મહિનો (મરજિયાત)')) + '</label><input class="form-control" type="month" name="collectionMonth" value="' + App.esc(c ? (c.collectionMonth || '') : '') + '"></div>' +
+        '</div>' +
         '<div class="form-group mt-3"><label>' + App.esc(t('transactionId')) + '</label><input class="form-control" name="transactionId" value="' + App.esc(c ? c.transactionId : '') + '"></div>' +
         '<div class="form-group mt-3"><label>' + App.esc(t('paymentScreenshot')) + '</label><input class="form-control" type="file" accept="image/jpeg,image/png,image/webp" onchange="Admin.captureModalFile(this, [\'image/jpeg\',\'image/png\',\'image/webp\'])"></div>' +
         '<div class="form-group mt-3"><label>' + App.esc(t('remarks')) + '</label><textarea class="form-control" name="remarks">' + App.esc(c ? c.remarks : '') + '</textarea></div>' +
         '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;"><button type="button" class="btn btn-outline" onclick="App.closeModal()">' + App.esc(t('cancel')) + '</button><button type="submit" class="btn btn-primary">' + App.esc(t('save')) + '</button></div>' +
       '</form>';
     App.openModal(c ? 'Edit Contribution' : t('addContribution'), html);
+  }
+
+  function selectContributionMember(select) {
+    const form = select.form;
+    const m = (cache.contributionMembers || []).find(function(x){ return x.id === select.value; });
+    if (m) {
+      form.elements.memberName.value = m.name;
+      form.elements.area.value = m.area;
+      form.elements.mobile.value = m.mobile || '';
+      form.elements.mobile.required = !!m.mobile;
+    } else {
+      form.elements.mobile.required = true;
+    }
   }
 
   async function captureModalFile(input, allowed) {
@@ -228,6 +252,7 @@ window.Admin = (function () {
         body: {
           id: id || '', memberName: fd.get('memberName'), area: fd.get('area'), mobile: fd.get('mobile'),
           amount: Number(fd.get('amount')), paymentMode: fd.get('paymentMode'), status: fd.get('status'),
+          memberId: fd.get('memberId') || '', collectionMonth: fd.get('collectionMonth') || '',
           transactionId: fd.get('transactionId'), remarks: fd.get('remarks'),
           screenshot: cache.tempFile ? { name: cache.tempFile.name, mimeType: cache.tempFile.mimeType, base64: cache.tempFile.base64 } : null
         }
@@ -333,24 +358,129 @@ window.Admin = (function () {
     finally { App.showLoading(false); }
   }
 
+  function groupLabel(g) {
+    if (g === 'Mumbai') return ml('Mumbai', 'મુંબઈ');
+    if (g === 'Ambardi gaam') return ml('Ambardi gaam', 'અંબારડી ગામ');
+    return ml('Group not set', 'જૂથ નક્કી નથી');
+  }
+  function memberFilterQuery(f) {
+    return new URLSearchParams({ search: f.search || '', pendingOnly: String(!!f.pendingOnly), group: f.group || '', area: f.area || '' }).toString();
+  }
+  function memberGroupFilters(f) {
+    const areas = (cache.memberOptions && cache.memberOptions.areas) || [];
+    return '<div class="filter-bar">' +
+      '<select class="form-control" aria-label="Group" onchange="Admin.setMemberFilter(\'group\', this.value)">' +
+        ['', 'Mumbai', 'Ambardi gaam', 'none'].map(function(g) {
+          const label = !g ? ml('All groups', 'બધા જૂથ') : g === 'none' ? groupLabel('') : groupLabel(g);
+          return '<option value="' + g + '"' + ((f.group || '') === g ? ' selected' : '') + '>' + App.esc(label) + '</option>';
+        }).join('') + '</select>' +
+      '<select class="form-control" aria-label="Area" onchange="Admin.setMemberFilter(\'area\', this.value)"><option value="">' + App.esc(ml('All areas', 'બધા વિસ્તાર')) + '</option>' +
+        areas.map(function(a) { return '<option value="' + App.esc(a) + '"' + ((f.area || '').toLowerCase() === a.toLowerCase() ? ' selected' : '') + '>' + App.esc(a) + '</option>'; }).join('') +
+      '</select></div>';
+  }
+
+  function ml(en, gu) { return App.state.lang === 'gu' ? gu : en; }
+  function setMemberView(view) { cache.memberView = view; render(); }
+
+  function monthGridLabel(month) {
+    const i = Number(month.slice(5, 7)) - 1;
+    const en = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    const gu = ['જાન્યુઆરી','ફેબ્રુઆરી','માર્ચ','એપ્રિલ','મે','જૂન','જુલાઈ','ઓગસ્ટ','સપ્ટેમ્બર','ઓક્ટોબર','નવેમ્બર','ડિસેમ્બર'];
+    return (App.state.lang === 'gu' ? gu[i] : en[i]) + ' ' + month.slice(0, 4);
+  }
+
+  function monthlyGridMain() {
+    const g = cache.monthlyGrid;
+    if (!g) return '';
+    const showOther = g.totals.other > 0;
+    const e = App.esc;
+    const head = '<th class="mg-sticky">' + e(ml('Member', 'સભ્ય')) + '</th><th>' + e(ml('Area', 'વિસ્તાર')) + '</th>' +
+      g.months.map(function(m){ return '<th>' + e(monthGridLabel(m)) + '</th>'; }).join('') +
+      (showOther ? '<th>' + e(ml('Other months', 'અન્ય મહિના')) + '</th>' : '') +
+      '<th>' + e(t('pledged')) + '</th><th>' + e(ml('Total paid', 'કુલ જમા')) + '</th><th>' + e(ml('Remaining', 'બાકી રકમ')) + '</th>';
+    const body = g.rows.map(function(r) {
+      return '<tr><td class="mg-sticky"><button type="button" class="mg-member" onclick="Admin.openMemberHistory(\'' + e(r.id) + '\')">' + e(r.name) + '</button></td><td>' + e(r.area) + '</td>' +
+        g.months.map(function(m) {
+          const v = r.months[m];
+          if (v > 0) return '<td class="mg-paid">✓ ' + e(App.fmtInr(v)) + '</td>';
+          if (r.pending <= 0) return '<td>—</td>';
+          return '<td class="mg-pending">' + e(t('pending')) + '</td>';
+        }).join('') +
+        (showOther ? '<td>' + e(App.fmtInr(r.other)) + '</td>' : '') +
+        '<td>' + e(App.fmtInr(r.pledged)) + '</td><td><strong>' + e(App.fmtInr(r.paid)) + '</strong></td><td>' + e(App.fmtInr(r.pending)) + '</td></tr>';
+    }).join('');
+    const colCount = 5 + g.months.length + (showOther ? 1 : 0);
+    const foot = '<tr><td class="mg-sticky">' + e(ml('Total', 'કુલ')) + '</td><td>' + g.rows.length + ' ' + e(ml('members', 'સભ્યો')) + '</td>' +
+      g.months.map(function(m){ return '<td>' + e(App.fmtInr(g.totals.months[m])) + '</td>'; }).join('') +
+      (showOther ? '<td>' + e(App.fmtInr(g.totals.other)) + '</td>' : '') +
+      '<td>' + e(App.fmtInr(g.totals.pledged)) + '</td><td>' + e(App.fmtInr(g.totals.paid)) + '</td><td>' + e(App.fmtInr(g.totals.pending)) + '</td></tr>';
+    return '<p class="text-muted">' + e(ml('Swipe left or right to see all months. Only verified payments are counted.', 'બધા મહિના જોવા માટે ડાબે કે જમણે સ્લાઇડ કરો. ફક્ત મંજૂર ચુકવણી ગણવામાં આવે છે.')) + '</p>' +
+      '<div class="card monthly-grid-wrap"><div class="table-wrap"><table class="data-table monthly-grid"><thead><tr>' + head + '</tr></thead><tbody>' +
+      (body || '<tr><td colspan="' + colCount + '" class="empty-state">' + e(t('noRecords')) + '</td></tr>') +
+      '</tbody><tfoot>' + foot + '</tfoot></table></div></div>';
+  }
+
+  function memberViewTabs() {
+    const grid = cache.memberView === 'monthly';
+    return '<div class="pill-tabs"><button type="button" class="pill-tab' + (!grid ? ' active' : '') + '" onclick="Admin.setMemberView(\'list\')">' + App.esc(ml('Member list', 'સભ્ય યાદી')) + '</button>' +
+      '<button type="button" class="pill-tab' + (grid ? ' active' : '') + '" onclick="Admin.setMemberView(\'monthly\')">' + App.esc(ml('Month-wise 2026', 'માસિક વિગત ૨૦૨૬')) + '</button>' +
+      '<button type="button" class="pill-tab" onclick="Admin.exportMemberGrid()">' + App.esc(t('exportExcel')) + '</button></div>';
+  }
+
+  function appendMonthlyGridSheet(wb, g) {
+    const showOther = g.totals.other > 0;
+    const header = ['Member', 'Area'].concat(g.months.map(function(m){
+      return ['January','February','March','April','May','June','July','August','September','October','November','December'][Number(m.slice(5,7))-1] + ' ' + m.slice(0,4);
+    }), showOther ? ['Other months'] : [], ['Pledged', 'Total Paid', 'Remaining Pending']);
+    const rows = [header];
+    g.rows.forEach(function(r) {
+      rows.push([r.name, r.area].concat(g.months.map(function(m){
+        return r.months[m] > 0 ? r.months[m] : (r.pending > 0 ? 'Pending' : '-');
+      }), showOther ? [r.other] : [], [r.pledged, r.paid, r.pending]));
+    });
+    rows.push(['Total', g.rows.length + ' members'].concat(g.months.map(function(m){ return g.totals.months[m]; }),
+      showOther ? [g.totals.other] : [], [g.totals.pledged, g.totals.paid, g.totals.pending]));
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = header.map(function(_, i){ return { wch: i === 0 ? 38 : 18 }; });
+    XLSX.utils.book_append_sheet(wb, ws, 'Monthly Collection 2026');
+  }
+
+  async function exportMemberGrid() {
+    if (typeof XLSX === 'undefined') { App.toast('Excel library not loaded.', true); return; }
+    try {
+      const f = cache.memberFilters;
+      const qs = memberFilterQuery(f);
+      const g = await App.api('/api/admin/members/monthly-grid?' + qs);
+      const wb = XLSX.utils.book_new();
+      appendMonthlyGridSheet(wb, g);
+      XLSX.writeFile(wb, 'AMGBK_Monthly_Collection_2026.xlsx');
+      App.toast('Excel exported.');
+    } catch (err) { App.toast(err.message, true); }
+  }
+
   async function renderMembers(el) {
     el.innerHTML = '<div class="loading-center"><div class="spinner"></div></div>';
     const f = cache.memberFilters;
-    const qs = new URLSearchParams({ search: f.search, pendingOnly: String(f.pendingOnly) }).toString();
+    const qs = memberFilterQuery(f);
+    cache.memberOptions = await App.api('/api/admin/members/filter-options');
     const list = await App.api('/api/admin/members?' + qs);
     cache.members = list;
+    const isMonthlyView = cache.memberView === 'monthly';
+    if (isMonthlyView) cache.monthlyGrid = await App.api('/api/admin/members/monthly-grid?' + qs);
 
     el.innerHTML =
       '<div class="section-heading"><h2>' + App.esc(t('navMembers')) + ' (' + list.length + ')</h2><button class="btn btn-primary btn-sm" onclick="Admin.openMemberModal()">' + App.esc(t('addMember')) + '</button></div>' +
+      memberViewTabs() +
+      memberGroupFilters(f) +
       '<div class="filter-bar"><input class="form-control" id="mem-search" value="' + App.esc(f.search) + '" placeholder="' + App.esc(t('searchPlaceholder')) + '" onkeydown="if(event.key===\'Enter\') Admin.setMemberFilter(\'search\', this.value)">' +
         '<button class="pill-tab' + (f.pendingOnly ? ' active' : '') + '" onclick="Admin.setMemberFilter(\'pendingOnly\', ' + (!f.pendingOnly) + ')">' + App.esc(t('pendingOnly')) + '</button>' +
         '<button class="btn btn-outline btn-sm" onclick="Admin.setMemberFilter(\'search\', document.getElementById(\'mem-search\').value)">Search</button></div>' +
-      (list.length === 0 ? '<div class="card empty-state">' + App.esc(t('noRecords')) + '</div>' : '<div class="item-list">' + list.map(function (m) {
-        return '<div class="item-card"><div class="item-card-top"><div><div class="item-card-title">' + App.esc(m.name) + '</div><div class="item-card-meta">' + App.esc(m.area) + ' • 📱 ' + App.esc(m.mobile) + '</div></div>' +
+      (isMonthlyView ? monthlyGridMain() :       (list.length === 0 ? '<div class="card empty-state">' + App.esc(t('noRecords')) + '</div>' : '<div class="item-list">' + list.map(function (m) {
+        return '<div class="item-card"><div class="item-card-top"><div><div class="item-card-title">' + App.esc(m.name) + '</div><div class="item-card-meta">' + App.esc(m.area) + ' • 📱 ' + App.esc(m.mobile || ml('No mobile', 'મોબાઇલ નથી')) + '</div>' + (m.address ? '<div class="item-card-meta">' + App.esc(ml('Address: ', 'સરનામું: ')) + App.esc(m.address) + '</div>' : '') + '<div class="item-card-meta">' + App.esc(groupLabel(m.group)) + '</div></div>' +
           (m.pendingContribution > 0 ? '<span class="badge badge-pending">' + App.esc(t('pendingAmt')) + ': ' + App.esc(App.fmtInr(m.pendingContribution)) + '</span>' : '<span class="badge badge-verified">' + App.esc(t('paid')) + ': ' + App.esc(App.fmtInr(m.totalContribution)) + '</span>') + '</div>' +
           '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;margin-top:6px;"><span>' + App.esc(t('pledged')) + ': <strong>' + App.esc(App.fmtInr(m.pledgedAmount)) + '</strong></span><span>' + App.esc(t('paid')) + ': <strong style="color:var(--success);">' + App.esc(App.fmtInr(m.totalContribution)) + '</strong></span><span>' + App.esc(t('pendingAmt')) + ': <strong style="color:var(--warn);">' + App.esc(App.fmtInr(m.pendingContribution)) + '</strong></span></div>' +
           '<div class="item-card-actions"><button class="btn btn-outline btn-sm" onclick="Admin.openMemberHistory(\'' + m.id + '\')">📜 ' + App.esc(t('paymentHistory')) + ' (' + m.paymentCount + ')</button><button class="btn btn-outline btn-sm" onclick="Admin.openMemberModal(\'' + m.id + '\')">' + App.esc(t('edit')) + '</button></div></div>';
-      }).join('') + '</div>');
+      }).join('') + '</div>'));
   }
 
   function setMemberFilter(key, val) { cache.memberFilters[key] = val; render(); }
@@ -361,9 +491,11 @@ window.Admin = (function () {
       '<form onsubmit="Admin.saveMember(event, \'' + (m ? m.id : '') + '\')"><div class="form-grid cols-2">' +
         '<div class="form-group"><label>' + App.esc(t('memberName')) + ' *</label><input class="form-control" name="name" required value="' + App.esc(m ? m.name : '') + '"></div>' +
         '<div class="form-group"><label>' + App.esc(t('villageArea')) + ' *</label><input class="form-control" name="area" required value="' + App.esc(m ? m.area : '') + '"></div>' +
-        '<div class="form-group"><label>' + App.esc(t('mobileNumber')) + ' *</label><input class="form-control" name="mobile" required pattern="[6-9][0-9]{9}" maxlength="10" value="' + App.esc(m ? m.mobile : '') + '"></div>' +
+        '<div class="form-group"><label>' + App.esc(t('mobileNumber')) + '</label><input class="form-control" name="mobile" pattern="[6-9][0-9]{9}" maxlength="10" value="' + App.esc(m ? m.mobile : '') + '"></div>' +
         '<div class="form-group"><label>' + App.esc(t('pledged')) + ' (₹)</label><input class="form-control" name="pledgedAmount" type="number" min="0" value="' + App.esc(m ? m.pledgedAmount : 0) + '"></div>' +
-      '</div><div class="form-group mt-3"><label>Notes</label><textarea class="form-control" name="notes">' + App.esc(m ? m.notes : '') + '</textarea></div>' +
+      '</div><div class="form-group mt-3"><label>' + App.esc(ml('Group', 'જૂથ')) + '</label><select class="form-control" name="group">' +
+        ['', 'Mumbai', 'Ambardi gaam'].map(function(g){ return '<option value="' + g + '"' + ((m ? (m.group || '') : '') === g ? ' selected' : '') + '>' + App.esc(groupLabel(g)) + '</option>'; }).join('') +
+      '</select></div><div class="form-group mt-3"><label>' + App.esc(ml('Address (admin only)', 'સરનામું (ફક્ત એડમિન માટે)')) + '</label><textarea class="form-control" name="address" maxlength="500">' + App.esc(m ? (m.address || '') : '') + '</textarea></div><div class="form-group mt-3"><label>Notes</label><textarea class="form-control" name="notes">' + App.esc(m ? m.notes : '') + '</textarea></div>' +
       '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;"><button type="button" class="btn btn-outline" onclick="App.closeModal()">' + App.esc(t('cancel')) + '</button><button type="submit" class="btn btn-primary">' + App.esc(t('save')) + '</button></div></form>');
   }
 
@@ -372,7 +504,7 @@ window.Admin = (function () {
     const fd = new FormData(e.target);
     App.showLoading(true, 'Saving...');
     try {
-      await App.api('/api/admin/members', { method: 'POST', body: { id: id || '', name: fd.get('name'), area: fd.get('area'), mobile: fd.get('mobile'), pledgedAmount: Number(fd.get('pledgedAmount') || 0), notes: fd.get('notes') } });
+      await App.api('/api/admin/members', { method: 'POST', body: { id: id || '', name: fd.get('name'), area: fd.get('area'), mobile: fd.get('mobile'), pledgedAmount: Number(fd.get('pledgedAmount') || 0), notes: fd.get('notes'), address: fd.get('address'), group: fd.get('group') } });
       App.closeModal(); App.toast('Member saved.'); render();
     } catch (err) { App.toast(err.message, true); }
     finally { App.showLoading(false); }
@@ -390,7 +522,7 @@ window.Admin = (function () {
           '<div class="kpi-card"><div class="kpi-label">' + App.esc(t('pendingAmt')) + '</div><div class="kpi-val" style="font-size:15px;color:var(--warn);">' + App.esc(App.fmtInr(m.pendingContribution)) + '</div></div>' +
         '</div>' + (res.payments.length === 0 ? '<div class="empty-state">' + App.esc(t('noRecords')) + '</div>' : '<div class="item-list">' + res.payments.map(function (p) {
           return '<div class="item-card"><div class="flex-between"><strong>' + App.esc(App.fmtInr(p.amount)) + '</strong><span class="badge badge-' + String(p.status).toLowerCase() + '">' + App.esc(p.status) + '</span></div>' +
-            '<div class="item-card-meta">' + App.esc(String(p.createdAt).slice(0, 10)) + ' • ' + App.esc(p.paymentMode) + (p.receiptNo ? ' • ' + App.esc(p.receiptNo) : '') + '</div></div>';
+            '<div class="item-card-meta">' + App.esc(String(p.createdAt).slice(0, 10)) + ' • ' + App.esc(p.paymentMode) + (p.collectionMonth ? ' • ' + App.esc(monthGridLabel(p.collectionMonth)) : '') + (p.receiptNo ? ' • ' + App.esc(p.receiptNo) : '') + '</div></div>';
         }).join('') + '</div>'));
     } catch (err) { App.toast(err.message, true); }
     finally { App.showLoading(false); }
@@ -436,11 +568,15 @@ window.Admin = (function () {
   function setReportType(tp) { cache.reportType = tp; render(); }
   function setReportParam(k, v) { if (k === 'date') cache.reportDate = v; if (k === 'month') cache.reportMonth = v; render(); }
 
-  function exportReportExcel() {
+  async function exportReportExcel() {
     const data = cache.lastReportData;
     if (!data || typeof XLSX === 'undefined') { App.toast('Excel library not loaded.', true); return; }
+    let memberGrid;
+    try { memberGrid = await App.api('/api/admin/members/monthly-grid'); }
+    catch (err) { App.toast(err.message, true); return; }
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([data.summary]), 'Summary');
+    appendMonthlyGridSheet(wb, memberGrid);
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.rows.length ? data.rows : [{ Note: 'No records' }]), 'Details');
     if (data.monthly && data.monthly.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.monthly), 'Monthly');
     XLSX.writeFile(wb, 'AMGBK_Report_' + data.reportType + '_' + new Date().toISOString().slice(0, 10) + '.xlsx');
@@ -610,6 +746,7 @@ window.Admin = (function () {
     setContribFilter: setContribFilter, openContributionModal: openContributionModal, captureModalFile: captureModalFile,
     saveContribution: saveContribution, updateContribStatus: updateContribStatus, viewPrivateFile: viewPrivateFile,
     setLedgerFilter: setLedgerFilter, openLedgerModal: openLedgerModal, saveLedgerEntry: saveLedgerEntry, deleteLedgerEntry: deleteLedgerEntry,
+    selectContributionMember: selectContributionMember, setMemberView: setMemberView, exportMemberGrid: exportMemberGrid,
     setMemberFilter: setMemberFilter, openMemberModal: openMemberModal, saveMember: saveMember, openMemberHistory: openMemberHistory,
     setReportType: setReportType, setReportParam: setReportParam, exportReportExcel: exportReportExcel,
     setSettingsTab: setSettingsTab, saveEventSettings: saveEventSettings, saveAnnouncement: saveAnnouncement, deleteAnnouncement: deleteAnnouncement,

@@ -207,6 +207,21 @@ def init_db():
                 ON CONFLICT (name) DO NOTHING
             """)
 
+            # Additive migrations; existing records and admin accounts are preserved.
+            cur.execute('ALTER TABLE members DROP CONSTRAINT IF EXISTS members_mobile_key')
+            cur.execute('CREATE INDEX IF NOT EXISTS members_mobile_idx ON members (mobile)')
+            cur.execute("ALTER TABLE members ADD COLUMN IF NOT EXISTS address TEXT NOT NULL DEFAULT ''")
+            cur.execute('ALTER TABLE members ADD COLUMN IF NOT EXISTS import_key TEXT')
+            cur.execute('CREATE UNIQUE INDEX IF NOT EXISTS members_import_key_idx ON members (import_key)')
+            cur.execute("ALTER TABLE contributions ADD COLUMN IF NOT EXISTS collection_month TEXT NOT NULL DEFAULT ''")
+            cur.execute('ALTER TABLE contributions ADD COLUMN IF NOT EXISTS import_key TEXT')
+            cur.execute('CREATE UNIQUE INDEX IF NOT EXISTS contributions_import_key_idx ON contributions (import_key)')
+            cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS ledger_contribution_ref_idx ON ledger (ref_id) WHERE ref_type = 'CONTRIBUTION'")
+
+            cur.execute("ALTER TABLE members ADD COLUMN IF NOT EXISTS member_group TEXT NOT NULL DEFAULT ''")
+            cur.execute('ALTER TABLE members ADD COLUMN IF NOT EXISTS chart_import_key TEXT')
+            cur.execute('CREATE UNIQUE INDEX IF NOT EXISTS members_chart_import_key_idx ON members (chart_import_key)')
+
             # Seed editable sample EventInfo if empty
             cur.execute("SELECT COUNT(*) AS cnt FROM event_info")
             if cur.fetchone()["cnt"] == 0:

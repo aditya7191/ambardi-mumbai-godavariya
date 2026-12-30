@@ -819,3 +819,16 @@ table.data-table .num { text-align: right; white-space: nowrap; }
   .modal-backdrop { align-items: center; padding: 20px; }
   .modal-card { border-radius: 16px; }
 }
+
+/* Admin month-wise member collection grid */
+.monthly-grid-wrap { padding: 0; overflow: hidden; max-width: 100%; }
+table.data-table.monthly-grid { min-width: 1180px; border-separate: 0; border-collapse: separate; border-spacing: 0; }
+.monthly-grid th, .monthly-grid td { text-align: center; white-space: nowrap; background: #fff; }
+.monthly-grid th { background: var(--green-900); color: #fff; text-transform: none; }
+.monthly-grid .mg-sticky { position: sticky; left: 0; z-index: 2; text-align: left; min-width: 125px; max-width: 165px; white-space: normal; box-shadow: 2px 0 0 var(--border); }
+.monthly-grid th.mg-sticky { z-index: 3; background: var(--green-900); }
+.monthly-grid .mg-member { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--green-900); text-align: left; cursor: pointer; }
+.monthly-grid td.mg-paid { background: var(--success-bg); color: var(--success); font-weight: 700; }
+.monthly-grid td.mg-pending { background: #fffaf0; color: var(--warn); font-size: 12px; }
+.monthly-grid tfoot td, .monthly-grid tfoot td.mg-sticky { background: var(--gold-100); color: var(--green-950); font-weight: 800; }
+@media (min-width: 900px) { .monthly-grid .mg-sticky { min-width: 190px; max-width: 280px; } }

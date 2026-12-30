@@ -341,8 +341,7 @@ def api_public_contribute():
     with get_conn() as conn:
         with conn.cursor() as cur:
             screenshot_fid = save_uploaded_file(cur, p.get("screenshot"), ALLOWED_IMAGE_TYPES, False, "public")
-            cur.execute("SELECT id FROM members WHERE mobile = %s", (mobile,))
-            mem = cur.fetchone()
+            mem = find_member_for_contribution(cur, p, member_name, mobile, allow_explicit=False)
             if mem:
                 member_id = mem["id"]
             else:
@@ -430,6 +429,43 @@ def api_auth_logout():
 
 # -------------------- Admin Helpers --------------------
 
+def val_collection_month(value):
+    s = str(value or "").strip()
+    if s and not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", s):
+        raise ValueError("Collection month must be in YYYY-MM format.")
+    return s
+
+
+def find_member_for_contribution(cur, p, member_name, mobile, allow_explicit=False):
+    """Several family members may share a mobile number. Prefer an exact name match."""
+    norm = lambda x: " ".join(str(x or "").split()).casefold()
+    if allow_explicit and p.get("memberId"):
+        cur.execute("SELECT id FROM members WHERE id = %s", (str(p["memberId"]),))
+        selected = cur.fetchone()
+        if not selected:
+            raise ValueError("Selected member not found.")
+        return selected
+    cur.execute("SELECT id, name FROM members WHERE mobile = %s ORDER BY created_at, id", (mobile,))
+    candidates = cur.fetchall()
+    exact = [m for m in candidates if norm(m["name"]) == norm(member_name)]
+    if exact:
+        return exact[0]
+    if allow_explicit and p.get("id"):
+        cur.execute("SELECT member_id AS id, member_name FROM contributions WHERE id = %s AND mobile = %s", (p["id"], mobile))
+        ex = cur.fetchone()
+        if ex and norm(ex["member_name"]) == norm(member_name):
+            return ex
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates:
+        cur.execute("SELECT id, name, area FROM members WHERE mobile = '' ORDER BY created_at, id")
+        unlinked = [m for m in cur.fetchall() if norm(m["name"]) == norm(member_name)
+                    and norm(m["area"]) == norm(p.get("area"))]
+        if len(unlinked) == 1:
+            return unlinked[0]
+    # Ambiguous shared mobile: do not attribute the payment to the wrong person.
+    return None
+
 def fmt_contrib(c):
     return {
         "id": c["id"],
@@ -444,6 +480,7 @@ def fmt_contrib(c):
         "status": c["status"],
         "receiptNo": c["receipt_no"],
         "remarks": c["remarks"],
+        "collectionMonth": c.get("collection_month") or "",
         "submittedBy": c["submitted_by"],
         "verifiedBy": c["verified_by"],
         "verifiedAt": c["verified_at"].astimezone(IST).strftime("%Y-%m-%d %H:%M:%S") if c["verified_at"] else "",
@@ -457,6 +494,11 @@ def sync_contrib_ledger(cur, contrib_row, admin_username):
     entry_date = (contrib_row["verified_at"] or contrib_row["created_at"]).astimezone(IST).strftime("%Y-%m-%d")
     rno = f" #{contrib_row['receipt_no']}" if contrib_row["receipt_no"] else ""
     desc = f"Contribution: {contrib_row['member_name']} ({contrib_row['area']}) [{contrib_row['payment_mode']}]{rno}"
+    if contrib_row.get("collection_month"):
+        cm = datetime.strptime(contrib_row["collection_month"], "%Y-%m")
+        desc += f" - Month: {cm.strftime('%B %Y')}"
+    if contrib_row.get("import_key"):
+        desc += " - Imported from Monthly Collection sheet"
     if linked:
         cur.execute(
             "UPDATE ledger SET entry_date=%s, description=%s, income=%s, expense=0, category='Contribution', updated_at=NOW() WHERE id=%s",
@@ -578,7 +620,7 @@ def api_admin_contributions():
     p = request.get_json(silent=True) or {}
     member_name = val_str(p.get("memberName"), "Member Name", 2, 100, True)
     area = val_str(p.get("area"), "Village / Area", 2, 100, True)
-    mobile = val_mobile(p.get("mobile"), True)
+    mobile = val_mobile(p.get("mobile"), not bool(p.get("memberId")))
     amount = val_amount(p.get("amount"), "Amount", False)
     payment_mode = str(p.get("paymentMode") or "Cash").strip()
     if payment_mode not in ALLOWED_PAYMENT_MODES:
@@ -590,8 +632,8 @@ def api_admin_contributions():
     with get_conn() as conn:
         with conn.cursor() as cur:
             fid = save_uploaded_file(cur, p.get("screenshot"), ALLOWED_IMAGE_TYPES, False, user["username"])
-            cur.execute("SELECT id FROM members WHERE mobile = %s", (mobile,))
-            mem = cur.fetchone()
+            p_month = val_collection_month(p.get("collectionMonth")) if "collectionMonth" in p else (None if p.get("id") else "")
+            mem = find_member_for_contribution(cur, p, member_name, mobile, allow_explicit=True)
             if mem:
                 member_id = mem["id"]
             else:
@@ -624,6 +666,9 @@ def api_admin_contributions():
                     (member_id, member_name, area, mobile, amount, payment_mode, txn_id, new_fid, status, receipt_no, remarks, v_by, v_at, p["id"]),
                 )
                 updated = cur.fetchone()
+                if p_month is not None:
+                    cur.execute("UPDATE contributions SET collection_month=%s WHERE id=%s RETURNING *", (p_month, updated["id"]))
+                    updated = cur.fetchone()
                 if status == "Verified":
                     sync_contrib_ledger(cur, updated, user["username"])
                 else:
@@ -643,6 +688,9 @@ def api_admin_contributions():
                     (cid, member_id, member_name, area, mobile, amount, payment_mode, txn_id, fid, status, receipt_no, remarks, f"Admin: {user['username']}", v_by, v_at),
                 )
                 created = cur.fetchone()
+                if p_month:
+                    cur.execute("UPDATE contributions SET collection_month=%s WHERE id=%s RETURNING *", (p_month, created["id"]))
+                    created = cur.fetchone()
                 if status == "Verified":
                     sync_contrib_ledger(cur, created, user["username"])
                 log_audit(cur, user["username"], "CREATE_CONTRIBUTION", "contributions", cid, None, {"memberName": member_name, "amount": amount, "status": status})
@@ -816,6 +864,20 @@ def api_admin_ledger_delete(eid):
     return jsonify({"ok": True})
 
 
+def member_group_area_matches(m):
+    group = request.args.get("group", "").strip()
+    area = request.args.get("area", "").strip().casefold()
+    mg = m["member_group"] or ""
+    if group == "none":
+        if mg:
+            return False
+    elif group and mg != group:
+        return False
+    if area and (m["area"] or "").strip().casefold() != area:
+        return False
+    return True
+
+
 # -------------------- Members --------------------
 
 @app.route("/api/admin/members", methods=["GET", "POST"])
@@ -844,6 +906,8 @@ def api_admin_members():
             pending = max(0.0, round(pledged - paid, 2))
             if pending_only and pending <= 0:
                 continue
+            if not member_group_area_matches(m):
+                continue
             if q and q not in f"{m['name']} {m['area']} {m['mobile']} {m['id']}".lower():
                 continue
             out.append({
@@ -857,30 +921,40 @@ def api_admin_members():
                 "paymentCount": int(m["pay_cnt"]),
                 "status": m["status"],
                 "notes": m["notes"],
+                "address": m["address"],
+                "group": m["member_group"],
             })
         return jsonify(out)
 
     p = request.get_json(silent=True) or {}
     name = val_str(p.get("name"), "Member Name", 2, 100, True)
     area = val_str(p.get("area"), "Area / Village", 2, 100, True)
-    mobile = val_mobile(p.get("mobile"), True)
+    mobile = val_mobile(p.get("mobile"), False)
     pledged = val_amount(p.get("pledgedAmount") or 0, "Pledged Amount", True)
     notes = val_str(p.get("notes"), "Notes", 0, 250, False)
+    group = str(p.get("group") or "").strip() if "group" in p else None
+    if group is not None and group not in ("", "Mumbai", "Ambardi gaam"):
+        raise ValueError("Invalid member group.")
+    address = val_str(p.get("address"), "Address", 0, 500, False) if "address" in p else None
 
     with get_conn() as conn:
         with conn.cursor() as cur:
             if p.get("id"):
+                cur.execute("SELECT id FROM members WHERE id = %s", (p["id"],))
+                if not cur.fetchone():
+                    raise ValueError("Member not found.")
+                if address is not None:
+                    cur.execute("UPDATE members SET address=%s WHERE id=%s", (address, p["id"]))
+                if group is not None:
+                    cur.execute("UPDATE members SET member_group=%s WHERE id=%s", (group, p["id"]))
                 cur.execute("UPDATE members SET name=%s, area=%s, mobile=%s, pledged_amount=%s, notes=%s, updated_at=NOW() WHERE id=%s",
                             (name, area, mobile, pledged, notes, p["id"]))
                 log_audit(cur, user["username"], "UPDATE_MEMBER", "members", p["id"], None, {"name": name, "pledged": pledged})
                 return jsonify({"ok": True, "id": p["id"]})
             else:
-                cur.execute("SELECT id FROM members WHERE mobile = %s", (mobile,))
-                if cur.fetchone():
-                    raise ValueError("A member with this mobile number already exists.")
                 mid = gen_id("MEM")
-                cur.execute("INSERT INTO members (id, name, area, mobile, pledged_amount, status, notes) VALUES (%s,%s,%s,%s,%s,'Active',%s)",
-                            (mid, name, area, mobile, pledged, notes))
+                cur.execute("INSERT INTO members (id, name, area, mobile, pledged_amount, status, notes, address, member_group) VALUES (%s,%s,%s,%s,%s,'Active',%s,%s,%s)",
+                            (mid, name, area, mobile, pledged, notes, address or "", group or ""))
                 log_audit(cur, user["username"], "CREATE_MEMBER", "members", mid, None, {"name": name, "area": area})
                 return jsonify({"ok": True, "id": mid})
 
@@ -901,11 +975,70 @@ def api_admin_member_history(mid):
     return jsonify({
         "member": {
             "id": m["id"], "name": m["name"], "area": m["area"], "mobile": m["mobile"],
+            "address": m["address"],
+            "group": m["member_group"],
             "pledgedAmount": pledged, "totalContribution": paid,
             "pendingContribution": max(0.0, round(pledged - paid, 2)), "notes": m["notes"],
         },
         "payments": payments,
     })
+
+
+@app.route("/api/admin/members/filter-options")
+@require_admin()
+def api_admin_member_filter_options():
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, name, area, mobile FROM members ORDER BY name")
+            members = cur.fetchall()
+    areas = {}
+    for m in members:
+        a = (m["area"] or "").strip()
+        if a:
+            areas.setdefault(a.casefold(), a)
+    return jsonify({"areas": sorted(areas.values(), key=str.casefold), "members": members})
+
+
+@app.route("/api/admin/members/monthly-grid")
+@require_admin()
+def api_admin_members_monthly_grid():
+    months = [f"2026-{m:02d}" for m in range(3, 10)]
+    q = request.args.get("search", "").strip().lower()[:100]
+    pending_only = request.args.get("pendingOnly") == "true"
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT id, name, area, mobile, pledged_amount, member_group FROM members
+                           ORDER BY CASE WHEN import_key IS NULL THEN 1 ELSE 0 END, created_at, name""")
+            members = cur.fetchall()
+            cur.execute("SELECT member_id, amount, collection_month, verified_at, created_at FROM contributions WHERE status = 'Verified'")
+            contributions = cur.fetchall()
+    by_member = {}
+    for c in contributions:
+        month = c["collection_month"] or (c["verified_at"] or c["created_at"]).astimezone(IST).strftime("%Y-%m")
+        cells = by_member.setdefault(c["member_id"], {})
+        cells[month] = cells.get(month, 0.0) + float(c["amount"])
+    rows = []
+    totals = {"months": {m: 0.0 for m in months}, "other": 0.0, "pledged": 0.0, "paid": 0.0, "pending": 0.0}
+    for m in members:
+        values = by_member.get(m["id"], {})
+        paid = round(sum(values.values()), 2)
+        pledged = float(m["pledged_amount"])
+        pending = max(0.0, round(pledged - paid, 2))
+        if pending_only and pending <= 0:
+            continue
+        if not member_group_area_matches(m):
+            continue
+        if q and q not in f"{m['name']} {m['area']} {m['mobile']}".lower():
+            continue
+        cells = {month: round(values.get(month, 0.0), 2) for month in months}
+        other = round(sum(v for k, v in values.items() if k not in months), 2)
+        rows.append({"id": m["id"], "name": m["name"], "area": m["area"], "months": cells,
+                     "other": other, "pledged": pledged, "paid": paid, "pending": pending})
+        for month in months:
+            totals["months"][month] += cells[month]
+        for k, v in (("other", other), ("pledged", pledged), ("paid", paid), ("pending", pending)):
+            totals[k] += v
+    return jsonify({"months": months, "rows": rows, "totals": totals})
 
 
 # -------------------- Private Files Proxy --------------------
