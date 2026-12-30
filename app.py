@@ -241,7 +241,7 @@ def api_setup():
     return jsonify({"ok": True, "username": username})
 
 
-# -------------------- Public API (Strict Aggregate-Only) --------------------
+# -------------------- Public API (Aggregates and Limited Read-Only Directory) --------------------
 
 @app.route("/api/public/bootstrap")
 def api_public_bootstrap():
@@ -311,6 +311,47 @@ def api_public_bootstrap():
         "gallery": gallery,
         "generatedAt": now_ist_str(),
     })
+
+
+@app.route("/api/public/bhayu", methods=["GET"])
+def api_public_bhayu():
+    """Public read-only directory. Never return contact, address, or payment details."""
+    months = [f"2026-{m:02d}" for m in range(3, 10)]
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT id, name, member_group, area, pledged_amount FROM members
+                           ORDER BY CASE WHEN import_key IS NULL THEN 1 ELSE 0 END, created_at, name, id""")
+            members = cur.fetchall()
+            cur.execute("""SELECT member_id, amount, collection_month, verified_at, created_at
+                           FROM contributions WHERE status = 'Verified'""")
+            contributions = cur.fetchall()
+    by_member = {}
+    for c in contributions:
+        month = c["collection_month"] or (c["verified_at"] or c["created_at"]).astimezone(IST).strftime("%Y-%m")
+        values = by_member.setdefault(c["member_id"], {})
+        values[month] = values.get(month, 0.0) + float(c["amount"])
+    out = []
+    for m in members:
+        values = by_member.get(m["id"], {})
+        paid = round(sum(values.values()), 2)
+        pledge = float(m["pledged_amount"])
+        monthly = {month: round(values.get(month, 0.0), 2) for month in months}
+        for month, value in values.items():
+            if month not in monthly:
+                monthly[month] = round(value, 2)
+        out.append({
+            "id": m["id"],
+            "name": m["name"],
+            "group": m["member_group"],
+            "area": m["area"],
+            "pledge": pledge,
+            "paid": paid,
+            "pending": max(0.0, round(pledge - paid, 2)),
+            "months": monthly,
+        })
+    resp = jsonify(out)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.route("/api/public/gallery-image/<file_id>")

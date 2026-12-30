@@ -201,6 +201,7 @@ window.App = (function () {
 
     const publicNav = [
       { id: 'home', label: t('navHome'), icon: ICONS.home },
+      { id: 'bhayu', label: t('navBhayu'), icon: ICONS.users },
       { id: 'announcements', label: t('navAnnouncements'), icon: ICONS.bell },
       { id: 'gallery', label: t('navGallery'), icon: ICONS.image },
       { id: 'contribute', label: t('navContribute'), icon: ICONS.heart }
@@ -245,6 +246,7 @@ window.App = (function () {
     try {
       const data = await loadPublicData(false);
       if (state.publicTab === 'home') renderPublicHome(container, data);
+      else if (state.publicTab === 'bhayu') await window.BhayuList.render(container);
       else if (state.publicTab === 'announcements') renderPublicAnnouncements(container, data);
       else if (state.publicTab === 'gallery') renderPublicGallery(container, data);
       else if (state.publicTab === 'contribute') renderPublicContribute(container, data);
@@ -287,6 +289,7 @@ window.App = (function () {
         '</div>' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap;">' +
           '<button class="btn btn-gold" onclick="App.navigatePublic(\'contribute\')">' + esc(t('registerContribution')) + '</button>' +
+          '<button class="btn-outline-gold" onclick="App.navigatePublic(\'bhayu\')">' + esc(t('navBhayu')) + '</button>' +
           '<button class="btn-outline-gold" onclick="App.navigatePublic(\'gallery\')">' + esc(t('photoGallery')) + '</button>' +
         '</div>' +
       '</section>' +
