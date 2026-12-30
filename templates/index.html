@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>{{ app_name_en }} – Digital Management System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Gujarati:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="app" data-initial-route="{{ initial_route }}">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-box">
+        <div class="brand-emblem" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="28" height="28" fill="none">
+            <circle cx="20" cy="20" r="18" stroke="#E5C158" stroke-width="2"/>
+            <path d="M20 7L24 16L33 20L24 24L20 33L16 24L7 20L16 16L20 7Z" fill="#E5C158"/>
+            <circle cx="20" cy="20" r="4" fill="#0B3D2E"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title" id="sidebar-org-name">{{ app_name_en }}</div>
+          <div class="brand-sub" id="sidebar-org-sub">Digital Management System</div>
+        </div>
+      </div>
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+      <div class="sidebar-footer">
+        <button class="btn-outline-gold full-width" id="sidebar-mode-btn" onclick="App.togglePortalMode()"></button>
+      </div>
+    </aside>
+
+    <div class="main-shell">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="mobile-emblem" aria-hidden="true">
+            <svg viewBox="0 0 40 40" width="24" height="24" fill="none">
+              <circle cx="20" cy="20" r="18" stroke="#E5C158" stroke-width="2.2"/>
+              <path d="M20 8L23.5 16.5L32 20L23.5 23.5L20 32L16.5 23.5L8 20L16.5 16.5L20 8Z" fill="#E5C158"/>
+            </svg>
+          </div>
+          <div class="topbar-titles">
+            <h1 class="topbar-title" id="topbar-title">{{ app_name_en }}</h1>
+            <div class="topbar-sub" id="topbar-sub">Digital Management System</div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <div class="lang-toggle" role="group" aria-label="Language">
+            <button type="button" class="lang-btn" id="lang-en" onclick="App.setLang('en')">EN</button>
+            <button type="button" class="lang-btn" id="lang-gu" onclick="App.setLang('gu')">ગુજ</button>
+          </div>
+          <button type="button" class="portal-pill" id="topbar-mode-btn" onclick="App.togglePortalMode()"></button>
+        </div>
+      </header>
+
+      <main class="content-area" id="main-content">
+        <div class="loading-center">
+          <div class="spinner"></div>
+          <p>Loading...</p>
+        </div>
+      </main>
+    </div>
+
+    <nav class="bottom-nav" id="bottom-nav" aria-label="Mobile Navigation"></nav>
+  </div>
+
+  <div class="modal-backdrop hidden" id="modal-backdrop" onclick="if(event.target===this) App.closeModal()">
+    <div class="modal-card" id="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 id="modal-title">Modal</h3>
+        <button type="button" class="icon-btn" onclick="App.closeModal()" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <div class="loading-overlay hidden" id="loading-overlay">
+    <div class="loading-box">
+      <div class="spinner"></div>
+      <span id="loading-text">Please wait...</span>
+    </div>
+  </div>
+
+  <script src="/static/i18n.js"></script>
+  <script src="/static/app.js"></script>
+  <script src="/static/admin.js"></script>
+</body>
+</html>
